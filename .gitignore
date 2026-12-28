@@ -1,5 +1,6 @@
-README.md
+start_here.md
 STATUS.md
-docs/
-k8s/.bots-claude/
+notes/
 k8s/examples/
+compute-dispatch
+.vscode/

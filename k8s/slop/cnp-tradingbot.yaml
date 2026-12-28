@@ -1,0 +1,31 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: tradingbot-egress
+  namespace: slop
+spec:
+  endpointSelector:
+    matchLabels:
+      app: tradingbot
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        - matchName: query1.finance.yahoo.com
+        - matchName: query2.finance.yahoo.com
+        - matchName: fc.yahoo.com
+        - matchName: finnhub.io
+        - matchName: data.alpaca.markets
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
