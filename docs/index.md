@@ -6,6 +6,7 @@ How to use and configure what's in this repo. One file per manifest directory.
 |---|---|---|
 | [bots.md](bots.md) | `k8s/bots/` | `bots` |
 | [slop.md](slop.md) | `k8s/slop/` | `slop` |
+| [services.md](services.md) | `k8s/services/` | `services` |
 | [gpu.md](gpu.md) | `k8s/gpu/` | `kube-system` |
 
 ## Scripts
