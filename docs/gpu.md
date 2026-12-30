@@ -44,12 +44,10 @@ spec:
 ```
 
 Both lines are needed. `runtimeClassName` selects the nvidia container runtime;
-the resource limit makes the scheduler account for the card.
+the resource limit reserves the card.
 
-**No `nodeSelector` required.** The RuntimeClass carries
-`scheduling.nodeSelector: gpu=nvidia` and Kubernetes injects it into the pod
-spec, so GPU pods can only land on the server. A pod that never declared a node
-selector will show one under `kubectl describe`.
+**No `nodeSelector` required.** The RuntimeClass adds `gpu=nvidia` to the pod's
+`nodeSelector`, which places GPU pods on the server.
 
 `k8s/examples/gpu-test.yaml` is a working pod that runs `nvidia-smi`.
 
@@ -61,8 +59,7 @@ kubectl -n kube-system get ds nvidia-device-plugin-daemonset
 kubectl describe node joshuaserver | grep -A3 Allocatable
 ```
 
-`Allocatable` should list `nvidia.com/gpu: 1`. If it doesn't, the device plugin
-isn't running and GPU pods will stay `Pending` with no useful message.
+`Allocatable` should list `nvidia.com/gpu: 1`.
 
 From inside a pod, `nvidia-smi` should report the 3090 and driver 580.178.04.
 
@@ -71,14 +68,12 @@ From inside a pod, `nvidia-smi` should report the 3090 and driver 580.178.04.
 - **One GPU, allocated exclusively.** A second pod requesting
   `nvidia.com/gpu: 1` stays `Pending` with `Insufficient nvidia.com/gpu` until
   the first exits. No time-slicing; the 3090 doesn't support MIG.
-- **No preemption at equal priority.** A long-running pod holds the card
-  indefinitely and everything else queues. Add PriorityClasses if that becomes
-  a problem.
+- **No preemption at equal priority.** A long-running pod holds the card and
+  other GPU pods queue.
 - **First pull is slow.** CUDA base images are large and come from the
   internet, not the local registry.
 - **Driver and toolkit are host state.** Upgrading the driver on the server can
-  break GPU pods with no change in the cluster. Nothing here manages that
-  pairing.
+  break GPU pods.
 
 ## Troubleshooting
 

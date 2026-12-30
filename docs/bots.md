@@ -29,9 +29,8 @@ kubectl apply -f role.yaml
 3. Write the Deployment with the scheduling block for the Pi.
 4. Apply the policy, then the Deployment.
 
-Steps 1 and 3, and the reason step 2 can't be skipped, are in
-[index.md](index.md). If the bot keeps state in a file, also set
-`strategy: {type: Recreate}` and `replicas: 1`, explained in
+Steps 1–3 are in [index.md](index.md). If the bot keeps state in a file, also
+set `strategy: {type: Recreate}` and `replicas: 1`, see
 [slop.md](slop.md#state-on-disk).
 
 ## default-deny-egress
@@ -42,8 +41,7 @@ policyTypes: ["Egress"]
 ```
 
 Empty `podSelector` selects every pod in the namespace, and no `egress` block
-means nothing is allowed out. `k8s/slop/cnp-tradingbot.yaml` is a working
-example of opening it back up.
+means nothing is allowed out.
 
 ## bot-monitor ServiceAccount
 
@@ -58,13 +56,11 @@ For a monitor/control app. Grants, within `bots` only:
 Use it by setting `serviceAccountName: bot-monitor` on a pod.
 
 Not granted: `create`, `delete`, `exec`, secrets, nodes, or anything in another
-namespace. It's a Role, not a ClusterRole, so it stops at the namespace
-boundary.
+namespace.
 
-**`patch` on deployments is broad.** It's there so the app can trigger a
-rollout restart, but the same verb can change the image, replica count or
-command. If you build the app, have the backend send fixed pre-written patches
-rather than passing through a patch body from a client.
+**`patch` on deployments is broad.** It covers rollout restarts, and also the
+image, replica count and command. The app's backend should send fixed patches,
+not patch bodies from a client.
 
 ## Operating
 
@@ -84,4 +80,4 @@ kubectl -n bots rollout undo deploy/<name>
 | Pod runs but every request fails | No CiliumNetworkPolicy, so DNS is blocked |
 | `exec format error` | Image built for amd64, not arm64 |
 | `ErrImageNeverPull` | `imagePullPolicy: Never` with no local image |
-| Pods stuck `Terminating` for days | The node is NotReady; a pod is only removed once its own kubelet confirms. `kubectl get ds` discounts pods on NotReady nodes, `get pods` doesn't. Trust `get ds` |
+| Pods stuck `Terminating` for days | The node is NotReady. Pods are removed once that node's kubelet is back. `kubectl get ds` shows the real count |

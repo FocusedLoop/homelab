@@ -1,10 +1,7 @@
 # k8s/slop
 
-Namespace for AI-generated and throwaway workloads, kept apart from
-[`k8s/bots/`](bots.md) so there's a clear line between what was built and what
-was slopped together.
-
-Nothing here is trusted or maintained.
+Namespace for AI-generated and throwaway workloads. Bots I built go in
+[`k8s/bots/`](bots.md).
 
 ## Rules
 
@@ -13,32 +10,38 @@ Nothing here is trusted or maintained.
 - No secrets in git. Created by hand from the project's own `.env`.
 - Sandbox credentials only. Nothing in `slop` gets keys that can move money or
   write to anything real.
-- Pinned to `compute-pi-1` (`role=bots`), so slop can't eat the server.
+- Pinned to `compute-pi-1` (`role=bots`).
 
 ## Files
+
+This directory holds only what the namespace owns. Each workload keeps its own
+CNP and Deployment in its repo's `k8s/` folder.
 
 | File | Contains |
 |---|---|
 | `namespace.yaml` | Namespace `slop` |
 | `networkpolicy.yaml` | `default-deny-egress` |
-| `cnp-tradingbot.yaml` | Egress allowances for `tradingbot` |
-| `deployment.yaml` | Deployment `tradingbot` |
 
 ## Install
 
 ```
 cd k8s/slop
 kubectl apply -f namespace.yaml
-# create the secret here, see below
 kubectl apply -f networkpolicy.yaml
-kubectl apply -f cnp-tradingbot.yaml
-kubectl apply -f deployment.yaml
-kubectl -n slop get pods -o wide -w
 ```
 
-That order is not optional. The secret is namespaced, so it needs the namespace
-first, and the network policy has to precede the Deployment for the reason given
-in [index.md](index.md#adding-a-namespace).
+## Adding a workload
+
+1. Build for arm64 and push to the registry.
+2. Create its secret, see below.
+3. Apply its `CiliumNetworkPolicy`.
+4. Apply its Deployment.
+
+```
+kubectl apply -f <project-dir>/k8s/cnp.yaml
+kubectl apply -f <project-dir>/k8s/deployment.yaml
+kubectl -n slop get pods -o wide -w
+```
 
 ## The secret
 
@@ -47,19 +50,16 @@ kubectl -n slop create secret generic <name>-keys --from-env-file=<project-dir>/
 kubectl -n slop describe secret <name>-keys
 ```
 
-For the trading bot that is `tradingbot-keys`, built from the `.env` in its own
-repo. The file never enters this one.
+Built from the `.env` in the workload's own repo.
 
-`--from-env-file` skips comments and blank lines, so it picks up exactly the
-keys in the file and nothing else. `describe` prints names and byte counts,
-never values.
+`--from-env-file` reads each `KEY=value` line and skips comments and blanks.
+`describe` prints names and byte counts, not values.
 
-The Deployment reads them with `envFrom`, so adding a key to `.env` and
-recreating the secret needs no manifest change.
+The Deployment reads the keys with `envFrom`. To add a key, add it to `.env` and
+recreate the secret.
 
 A Kubernetes Secret is base64, not encryption. Anyone with `get secrets` in
-this namespace reads them in clear. That's why the sandbox-credentials-only rule
-exists.
+this namespace can read them.
 
 ## Updating the image
 
@@ -70,75 +70,58 @@ docker push localhost:5000/<name>:<tag>
 kubectl -n slop rollout restart deploy/<name>
 ```
 
-Build times and why the push and pull names differ are in
-[index.md](index.md#deploying-to-the-pi).
+Build times and image names: [index.md](index.md#deploying-to-the-pi).
 
-`v1` is a mutable tag reused across builds, so `rollout undo` can't return you
-to a previous image. Use a distinct tag per build if you need that.
+`v1` is reused across builds, so `rollout undo` returns to the same tag, not the
+previous image. Use a new tag per build to keep old images.
 
 ## State on disk
 
-`tradingbot` keeps its positions in a single file on the Pi
-(`/var/lib/tradingbot/data`, mounted as `hostPath`). Two settings exist for that
-reason and must not be changed:
+For a workload that keeps state in `/var/lib/<name>/data` on the Pi, mounted as
+`hostPath`, set in the Deployment:
 
-```yaml
-strategy:
-  type: Recreate
-replicas: 1
-```
-
-The default `RollingUpdate` starts the new pod before stopping the old one. Both
-would mount the same path and both would write the state file; whichever saved
-last wins and the other's writes are lost, with no error anywhere. `replicas: 1`
-for the same reason.
-
-`terminationGracePeriodSeconds: 150` gives the process time to finish its
-current poll and save on SIGTERM. The default 30s kill loses everything since
-the last save.
+| Setting | Effect |
+|---|---|
+| `strategy: Recreate` | Stops the old pod before starting the new one, so one pod writes the state file at a time |
+| `replicas: 1` | One pod writes the state file |
+| `terminationGracePeriodSeconds: <seconds>` | Gives the workload time to save its state after SIGTERM |
 
 Host directories must be owned by the container's uid:
 
 ```
-sudo mkdir -p /var/lib/tradingbot/data/state /var/lib/tradingbot/data/news /var/lib/tradingbot/logs
-sudo chown -R 10001:10001 /var/lib/tradingbot
+sudo mkdir -p /var/lib/<name>/data
+sudo chown -R <uid>:<uid> /var/lib/<name>
 ```
 
-Because this is a `hostPath`, the pod is pinned to that node.
+The `hostPath` pins the pod to `compute-pi-1`.
 
 ## Egress
 
-`cnp-tradingbot.yaml` allows DNS to CoreDNS plus five hosts:
-`query1.finance.yahoo.com`, `query2.finance.yahoo.com`, `fc.yahoo.com`,
-`finnhub.io`, `data.alpaca.markets`.
+`k8s/cnp.yaml` allows DNS to CoreDNS plus the hosts the workload needs.
 
-Reddit is deliberately excluded. Its RSS returns 404 and produced most of the
-bot's log noise while contributing nothing.
-
-The registry needs **no** entry here. Image pulls are done by the kubelet on the
-host, not by the pod, so they don't traverse this policy.
+The registry needs **no** entry here. The kubelet pulls images, not the pod.
 
 ## Operating
 
 ```
 kubectl -n slop get all,netpol,cnp,secrets
-kubectl -n slop logs deploy/tradingbot -c tradingbot -f
-kubectl -n slop rollout status deploy/tradingbot
+kubectl -n slop logs deploy/<name> -c <container> -f
+kubectl -n slop rollout status deploy/<name>
 hubble observe -n slop --verdict DROPPED --last 50
 ```
 
-The container is named `tradingbot`, so `-c tradingbot` for `logs`, and
-`kubectl -n slop set image deploy/tradingbot tradingbot=<image>`.
+Use `-c <container>` with `logs`, and
+`kubectl -n slop set image deploy/<name> <container>=<image>`.
 
 ## Troubleshooting
 
 | Symptom | Cause |
 |---|---|
 | Pod `Pending` | Missing the `role=bots` toleration, or the Pi is NotReady |
-| `CreateContainerConfigError` | Secret `tradingbot-keys` doesn't exist |
-| Starts but every feed is empty | A host is missing from `cnp-tradingbot.yaml`. Check `hubble observe --verdict DROPPED` |
+| `CreateContainerConfigError` | Secret `<name>-keys` doesn't exist |
+| Starts but every feed is empty | A host is missing from the workload's `k8s/cnp.yaml`. Check `hubble observe --verdict DROPPED` |
 | `exec format error` | Image built for amd64 |
-| State resets to a fresh session | `hostPath` empty or wrongly owned; check `ls -ln /var/lib/tradingbot/data/state` on the Pi |
+| State resets to a fresh session | `hostPath` empty or wrongly owned; check `ls -ln /var/lib/<name>/data` on the Pi |
 
 Images come from the lab registry on the server (`192.168.0.194:5000`). Setup
 notes are in `notes/09-registry.md`, local-only.

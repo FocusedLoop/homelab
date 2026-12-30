@@ -1,7 +1,6 @@
 # k8s/services
 
-Namespace for small, long-running APIs that the homelab and agents call:
-things other workloads use, rather than bots that act on their own. Bots go in
+Namespace for small, long-running APIs that other workloads call. Bots go in
 [`k8s/bots/`](bots.md), throwaway and AI-generated workloads in
 [`k8s/slop/`](slop.md).
 
@@ -69,9 +68,8 @@ until its own CNP allows it. Add this to the caller's egress list:
           protocol: TCP
 ```
 
-Cilium resolves the Service to its pod before applying policy, so the rule
-names the pod's labels, not the Service. Calls by name also need the caller's
-DNS rule, which every CNP already has.
+The rule names the pod's labels, not the Service. Calls by name also need the
+caller's DNS rule, which every CNP already has.
 
 ## Operating
 
@@ -82,6 +80,6 @@ kubectl -n services rollout restart deploy/<name>
 hubble observe -n services --verdict DROPPED --last 50
 ```
 
-Use `imagePullPolicy: Always` with a reused tag like `v1`. Then `rollout
-restart` after a push picks up the rebuilt image. With `IfNotPresent`, the node
-keeps running its cached copy of the tag.
+With a reused tag like `v1`, set `imagePullPolicy: Always`, then `rollout
+restart` after a push to pull the rebuilt image. `IfNotPresent` keeps the
+node's cached copy.

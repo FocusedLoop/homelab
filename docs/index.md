@@ -11,8 +11,8 @@ How to use and configure what's in this repo. One file per manifest directory.
 
 ## Scripts
 
-Setting up the image registry, so it doesn't have to be done by hand again.
-Both are idempotent and verify themselves, failing non-zero if they can't.
+Set up the image registry. Both are idempotent and exit non-zero if their own
+check fails.
 
 | Script | Run where | What it does |
 |---|---|---|
@@ -25,12 +25,9 @@ A new worker node needs one command:
 sudo bash scripts/setup-registry-client.sh
 ```
 
-Takes an optional `host:port` if the registry ever moves. The client script
-exists mainly because containerd ships `config_path` as a colon-separated pair
-of directories, reads it as one literal path that doesn't exist, and so ignores
-the registry config entirely and falls back to HTTPS. The error it produces
-(`http: server gave HTTP response to HTTPS client`) points at TLS rather than at
-the real cause.
+Takes an optional `host:port` if the registry moves. It also fixes containerd's
+default `config_path`, which containerd can't read. Without the fix, pulls fail
+with `http: server gave HTTP response to HTTPS client`.
 
 ## Cluster facts you need before deploying anything
 
@@ -44,13 +41,13 @@ the real cause.
 - **No StorageClass.** Use `hostPath`. A `PersistentVolumeClaim` stays
   `Pending` forever.
 - **No ingress controller.** Use `kubectl port-forward` or a `NodePort`.
-- **CoreDNS only runs on the server.** It doesn't tolerate `role=bots`, so pods
-  on the Pi need the server up for DNS.
+- **CoreDNS only runs on the server.** Pods on the Pi need the server up for
+  DNS.
 
 ## Deploying to the Pi
 
 Both of these are required. With only the `nodeSelector`, the pod stays
-`Pending` and the reason isn't obvious:
+`Pending`:
 
 ```yaml
 nodeSelector:
@@ -69,9 +66,8 @@ docker buildx build --builder multi --platform linux/arm64 -t localhost:5000/<na
 docker push localhost:5000/<name>:<tag>
 ```
 
-Reference it in the manifest as `192.168.0.194:5000/<name>:<tag>`. Push uses
-`localhost`, pull uses the IP. Docker only allows plain HTTP to `localhost`,
-and the registry stores by repository name, so both are the same image.
+Reference it in the manifest as `192.168.0.194:5000/<name>:<tag>`. Push to
+`localhost`, pull from the IP. Both names point to the same image.
 
 Builds run under qemu. Budget ~25 minutes for a Python image with ML
 dependencies.
@@ -83,16 +79,13 @@ dependencies.
 3. a `CiliumNetworkPolicy` per workload, opening only what it needs
 4. the workload
 
-**Apply the network policy before the workload.** A new namespace has no
-default-deny, so the reverse order leaves the pod with open egress until the
-policy lands.
+**Apply the network policy before the workload.** Until it's applied, pods in
+the namespace have open egress.
 
 ## Every egress policy needs DNS first
 
-Under default-deny a pod can't resolve names, and the failure looks like a dead
-network rather than a policy decision. Cilium enforces `toFQDNs` through its DNS
-proxy, so if lookups don't reach CoreDNS the FQDN rules never learn which IPs to
-allow:
+Under default-deny a pod can't resolve names. `toFQDNs` rules also need this
+rule: Cilium gets the allowed IPs from the pod's DNS lookups.
 
 ```yaml
 egress:
@@ -109,8 +102,7 @@ egress:
 
 Then add `toFQDNs` entries for the hosts the workload needs.
 
-Set `ndots: "1"` as well, or every external lookup makes five failed queries
-first:
+Set `ndots: "1"` so external names resolve in one query:
 
 ```yaml
 dnsConfig:
@@ -126,16 +118,15 @@ kubectl -n <ns> get all,netpol,cnp,secrets
 hubble observe -n <ns> --verdict DROPPED --last 50
 ```
 
-`get all` omits NetworkPolicies, CiliumNetworkPolicies, Secrets and ConfigMaps.
-Name them explicitly.
+`get all` omits NetworkPolicies, CiliumNetworkPolicies, Secrets and ConfigMaps,
+so name them explicitly.
 
-When a workload can't reach something, `hubble observe --verdict DROPPED` names
-the destination it wanted, which is usually a missing `matchName`.
+`hubble observe --verdict DROPPED` shows the destinations a workload was blocked
+from reaching.
 
 ## Conventions
 
 - Manifests carry no comments; explanation goes in these docs.
-- Destructive steps are marked **DESTRUCTIVE** with the reason they're safe, or
-  the reason they aren't.
+- Destructive steps are marked **DESTRUCTIVE**.
 - Secrets are never committed. They're created from each project's `.env`.
 - Personal notes and session logs live in `notes/`, gitignored.
